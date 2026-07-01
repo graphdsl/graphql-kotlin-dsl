@@ -1,7 +1,6 @@
-import org.gradle.api.component.AdhocComponentWithVariants
-import org.gradle.api.publish.maven.tasks.AbstractPublishToMaven
+import org.gradle.api.attributes.Usage
 import org.gradle.plugin.compatibility.compatibility
-import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import org.gradle.plugin.devel.tasks.PluginUnderTestMetadata
 
 plugins {
     `kotlin-dsl`
@@ -9,7 +8,6 @@ plugins {
     id("conventions.kotlin-static-analysis")
     id("com.gradle.plugin-publish") version "2.1.1"
     id("conventions.graphdsl-publishing")
-    id("com.gradleup.shadow") version "8.3.5"
 }
 
 java {
@@ -17,9 +15,29 @@ java {
     withJavadocJar()
 }
 
+// Dependencies bundled INTO the plugin JAR (fat JAR). Deliberately NOT wired into
+// `implementation`/`api`, for two reasons:
+//  - `api` carries gradleApi() (added by java-gradle-plugin) — bundling it would blow
+//    the JAR up to ~100MB and leak Gradle internals into consumer classpaths.
+//  - anything on `implementation` ends up as a dependency in the published POM/module
+//    metadata, but common/cli are no longer published — consumers couldn't resolve them.
+// The published plugin must be fully self-contained: GraphDslPlugin forks a JVM whose
+// classpath is the plugin's own classloader URLs, so the JAR has to carry cli, its
+// transitive deps, and the Kotlin stdlib.
+val bundle: Configuration by configurations.creating {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named<Usage>(Usage.JAVA_RUNTIME))
+    }
+}
+
+// Main sources compile against the bundled classes without publishing them as deps.
+configurations.compileOnly.get().extendsFrom(bundle)
+
 dependencies {
-    implementation(project(":common"))
-    implementation("io.github.graphdsl:cli:${project.version}")
+    bundle(project(":common"))
+    bundle("io.github.graphdsl:cli:${project.version}")
 
     // Do NOT leak the Kotlin Gradle Plugin at runtime
     compileOnly(libs.kotlin.gradle.plugin)
@@ -31,10 +49,15 @@ dependencies {
     testRuntimeOnly(libs.junit.engine)
 }
 
-tasks.named<ShadowJar>("shadowJar") {
-    archiveClassifier.set("")
-    isZip64 = true
-    mergeServiceFiles()
+tasks.named<Jar>("jar") {
+    // Self-contained fat JAR: bundles common, cli and their transitive runtime deps so
+    // the published plugin has no external Maven dependencies to resolve at consumer
+    // build time.
+    inputs.files(bundle)
+    from(provider { bundle.map { if (it.isDirectory) it else zipTree(it) } })
+    // Exclude signing metadata — it becomes invalid once files are merged.
+    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     manifest {
         attributes(
@@ -42,52 +65,12 @@ tasks.named<ShadowJar>("shadowJar") {
             "Implementation-Version" to project.version.toString(),
         )
     }
-
-    // Relocate third-party deps to avoid classpath conflicts in consumer builds
-    relocate("graphql.", "io.github.graphdsl.shadow.graphql.")
-    relocate("org.antlr", "io.github.graphdsl.shadow.antlr")
-    relocate("com.github.ajalt.clikt", "io.github.graphdsl.shadow.clikt")
-    relocate("javassist", "io.github.graphdsl.shadow.javassist")
-
-    // Kotlin stdlib is provided by Gradle — don't bundle it
-    dependencies {
-        exclude(dependency("org.jetbrains.kotlin:kotlin-stdlib"))
-        exclude(dependency("org.jetbrains.kotlin:kotlin-stdlib-jdk7"))
-        exclude(dependency("org.jetbrains.kotlin:kotlin-stdlib-jdk8"))
-        exclude(dependency("org.jetbrains.kotlin:kotlin-stdlib-common"))
-    }
 }
 
-// Shadow JAR is the primary artifact — rename regular jar so it doesn't conflict
-tasks.named<Jar>("jar") {
-    archiveClassifier.set("original")
-}
-
-// Ensure shadow JAR is always built (assemble + all publish tasks depend on it)
-tasks.assemble {
-    dependsOn(tasks.named("shadowJar"))
-}
-tasks.withType<AbstractPublishToMaven>().configureEach {
-    dependsOn(tasks.named("shadowJar"))
-}
-
-// Wire shadow JAR into the variants used by Maven publishing
-configurations.named("runtimeElements") {
-    outgoing.artifacts.clear()
-    outgoing.artifact(tasks.named<ShadowJar>("shadowJar"))
-}
-configurations.named("apiElements") {
-    outgoing.artifacts.clear()
-    outgoing.artifact(tasks.named<ShadowJar>("shadowJar"))
-}
-
-// Suppress the extra shadowRuntimeElements variant so it isn't published as a separate component
-afterEvaluate {
-    val shadowRuntimeElements = configurations.findByName("shadowRuntimeElements")
-    if (shadowRuntimeElements != null) {
-        (components["java"] as AdhocComponentWithVariants)
-            .withVariantsFromConfiguration(shadowRuntimeElements) { skip() }
-    }
+// TestKit resolves the plugin-under-test classpath from this metadata, not from the
+// JAR — add the bundled deps so functional tests see the same classes consumers get.
+tasks.named<PluginUnderTestMetadata>("pluginUnderTestMetadata") {
+    pluginClasspath.from(bundle)
 }
 
 gradlePlugin {
