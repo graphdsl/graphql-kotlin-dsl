@@ -86,7 +86,7 @@ gradlePlugin {
             tags.set(listOf("graphql", "kotlin", "dsl", "codegen"))
             compatibility {
                 features {
-                    configurationCache = false
+                    configurationCache = true
                 }
             }
         }
