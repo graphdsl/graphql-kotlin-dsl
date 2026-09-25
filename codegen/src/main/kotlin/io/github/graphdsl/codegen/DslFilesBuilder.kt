@@ -44,6 +44,7 @@
 package io.github.graphdsl.codegen
 
 import io.github.graphdsl.schema.GraphDslSchema
+import io.github.graphdsl.wire.SchemaTables
 import java.io.File
 
 /**
@@ -52,11 +53,15 @@ import java.io.File
  * @param pkg The target package name for generated DSL classes
  * @param outputDir The root output directory for generated files
  * @param baseTypeMapper The type mapper for GraphQL to Kotlin type conversion
+ * @param wireTables Canonical schema tables for the wire format; when provided,
+ *   GraphDslWire.kt and the `compiledQuery { }` / `compiledMutation { }` entry
+ *   points are generated alongside the DSL
  */
 class DslFilesBuilder(
     private val pkg: String,
     private val outputDir: File,
-    private val baseTypeMapper: BaseTypeMapper
+    private val baseTypeMapper: BaseTypeMapper,
+    private val wireTables: SchemaTables? = null
 ) {
     /** Directory for DSL builder files */
     private val packageDir: File = File(outputDir, pkg.replace('.', '/'))
@@ -77,6 +82,14 @@ class DslFilesBuilder(
      */
     fun generate(schema: GraphDslSchema) {
         packageDir.mkdirs()
+
+        // Shared support file: selection tree model + renderer used by all builders
+        generateGraphDslRuntime()
+
+        // Wire format support: schema tables + encoder + CompiledOperation
+        wireTables?.let { tables ->
+            graphDslWireGen(pkg, tables).write(File(packageDir, "GraphDslWire.kt"))
+        }
 
         val objectTypesNeedingBuilders = mutableSetOf<String>()
         val inputTypesNeedingBuilders = mutableSetOf<String>()
@@ -124,11 +137,19 @@ class DslFilesBuilder(
     // =========================================================================
 
     /**
+     * Generates GraphDslRuntime.kt — the shared selection tree model and renderer.
+     */
+    private fun generateGraphDslRuntime() {
+        val destination = File(packageDir, "GraphDslRuntime.kt")
+        graphDslRuntimeGen(pkg).write(destination)
+    }
+
+    /**
      * Generates QueryDsl.kt for the GraphQL Query type.
      */
     private fun generateQueryDsl(queryType: GraphDslSchema.Object) {
         val destination = File(packageDir, "QueryDsl.kt")
-        queryDslGen(pkg, queryType, baseTypeMapper).write(destination)
+        queryDslGen(pkg, queryType, baseTypeMapper, withCompiled = wireTables != null).write(destination)
     }
 
     /**
@@ -136,7 +157,7 @@ class DslFilesBuilder(
      */
     private fun generateMutationDsl(mutationType: GraphDslSchema.Object) {
         val destination = File(packageDir, "MutationDsl.kt")
-        mutationDslGen(pkg, mutationType, baseTypeMapper).write(destination)
+        mutationDslGen(pkg, mutationType, baseTypeMapper, withCompiled = wireTables != null).write(destination)
     }
 
     /**

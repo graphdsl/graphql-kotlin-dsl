@@ -36,5 +36,6 @@ includeBuild("../included-builds/core") {
         substitute(module("io.github.graphdsl:schema")).using(project(":schema"))
         substitute(module("io.github.graphdsl:shared")).using(project(":shared"))
         substitute(module("io.github.graphdsl:utils")).using(project(":utils"))
+        substitute(module("io.github.graphdsl:wire")).using(project(":wire"))
     }
 }

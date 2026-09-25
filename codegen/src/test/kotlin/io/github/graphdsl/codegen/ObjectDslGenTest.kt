@@ -67,7 +67,7 @@ class ObjectDslGenTest {
     }
 
     @Test
-    fun `builder contains build function`() {
+    fun `builder contains buildNodes function`() {
         val schema = schemaFrom(
             """
             type Query { user: User }
@@ -76,7 +76,7 @@ class ObjectDslGenTest {
         )
         val user = schema.types["User"] as GraphDslSchema.Object
         val output = objectDslGen("com.example", user, GraphDSLBaseTypeMapper(schema)).toString()
-        assertContains(output, "fun build()")
+        assertContains(output, "fun buildNodes()")
     }
 
     @Test

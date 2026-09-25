@@ -64,10 +64,11 @@ import io.github.graphdsl.schema.GraphDslSchema
 fun queryDslGen(
     pkg: String,
     queryDef: GraphDslSchema.Object,
-    baseTypeMapper: BaseTypeMapper
+    baseTypeMapper: BaseTypeMapper,
+    withCompiled: Boolean = false
 ): STContents = STContents(
     QUERY_DSL_TEMPLATE,
-    QueryDslModelImpl(pkg, queryDef, baseTypeMapper)
+    QueryDslModelImpl(pkg, queryDef, baseTypeMapper, withCompiled)
 )
 
 // =============================================================================
@@ -81,6 +82,9 @@ private interface QueryDslModel {
     val pkg: String
     val scalarFields: List<ScalarFieldModel>
     val complexFields: List<ComplexFieldModel>
+
+    /** Whether to emit the `compiledQuery { }` wire-format entry point. */
+    val withCompiled: Boolean
 }
 
 // =============================================================================
@@ -139,10 +143,7 @@ private class ComplexFieldModel(
         buildParameterSignature(parameters, includeAlias = true)
     }
 
-    val parameterSerializers: String = buildParameterSerializers(parameters)
-
-    // Only serialize args inline if NOT using input builder pattern
-    val serializeArgsInline: Boolean = hasArgs && !hasInputArgs
+    val parameterPairs: String = buildParameterPairs(parameters)
 }
 
 // =============================================================================
@@ -156,7 +157,8 @@ private class ComplexFieldModel(
 private class QueryDslModelImpl(
     override val pkg: String,
     queryDef: GraphDslSchema.Object,
-    baseTypeMapper: BaseTypeMapper
+    baseTypeMapper: BaseTypeMapper,
+    override val withCompiled: Boolean
 ) : QueryDslModel {
 
     override val scalarFields: List<ScalarFieldModel>
@@ -205,63 +207,61 @@ fun query(name: String? = null, block: QueryDslBuilder.() -> Unit): String {
     val operationName = name?.let { " ${'$'}it" } ?: ""
     return "query${'$'}operationName { ${'$'}{builder.build()} }"
 }
+<if(mdl.withCompiled)>
+/**
+ * Creates a GraphQL query in the compact GraphDSL wire format.
+ *
+ * Same DSL as [query], but returns a [CompiledOperation] whose payload
+ * ([CompiledOperation.asBytes] / [CompiledOperation.asBase64]) a backend
+ * `GraphDslTranslator` can translate back into the full query string.
+ *
+ * @param name Optional operation name for the query
+ * @param block DSL block to define query fields
+ * @return The compiled operation
+ */
+fun compiledQuery(name: String? = null, block: QueryDslBuilder.() -> Unit): CompiledOperation {
+    val builder = QueryDslBuilder()
+    builder.block()
+    return CompiledOperation(false, name, builder.buildNodes())
+}
+<endif>
 
 /**
  * DSL builder for constructing GraphQL queries.
  */
 class QueryDslBuilder internal constructor() {
-    private val fields = mutableListOf\<String>()
+    private val fields = mutableListOf\<GraphDslNode>()
 
-    private fun addField(name: String) {
-        fields.add(name)
+    private fun addField(node: GraphDslNode) {
+        fields.add(node)
     }
 
 <mdl.scalarFields: { f |
     val <f.escapedName>: Unit
         get() {
-            addField("<f.fieldName>")
+            addField(GraphDslNode("<f.fieldName>"))
         \}
 }; separator="\n">
 
 <mdl.complexFields: { f |
     fun <f.escapedName>(<f.parameterSignature><if(f.needsSelection)>, block: <f.selectionBuilderType>.() -> Unit<endif>) {
-        val aliasPrefix = if (alias != null) alias + ": " else ""
+<if(f.hasInputArgs)>
         val nestedBuilder = <f.selectionBuilderType>()
         nestedBuilder.block()
-<if(f.hasInputArgs)>
-        val argsMap = nestedBuilder.buildArgs()
-        val argsStr = serializeArgsMap(argsMap)
-        val argsSection = if (argsStr.isNotEmpty()) "(${'$'}argsStr)" else ""
-        addField(aliasPrefix + "<f.fieldName>" + argsSection + " { " + nestedBuilder.build() + " \}")
-<elseif(f.serializeArgsInline)>
-        val args = listOf(<f.parameterSerializers>).joinToString(", ")
-        addField(aliasPrefix + "<f.fieldName>(${'$'}args) { " + nestedBuilder.build() + " \}")
+        addField(GraphDslNode("<f.fieldName>", alias, nestedBuilder.buildArgs().toList(), nestedBuilder.buildNodes()))
+<elseif(f.needsSelection)>
+        val nestedBuilder = <f.selectionBuilderType>()
+        nestedBuilder.block()
+        addField(GraphDslNode("<f.fieldName>", alias, listOf(<f.parameterPairs>), nestedBuilder.buildNodes()))
 <else>
-        addField(aliasPrefix + "<f.fieldName> { " + nestedBuilder.build() + " \}")
+        addField(GraphDslNode("<f.fieldName>", alias, listOf(<f.parameterPairs>)))
 <endif>
     \}
 }; separator="\n">
 
-    internal fun build(): String = fields.joinToString(" ")
+    internal fun build(): String = renderGraphDslNodes(fields)
 
-    private fun serializeArgsMap(args: Map\<String, Any?>): String {
-        return args.entries.joinToString(", ") { (k, v) -> "${'$'}k: ${'$'}{serializeValue(v)}" }
-    }
-
-    private fun serializeValue(value: Any?): String {
-        return when (value) {
-            null -> "null"
-            is String -> "\\"" + value.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + "\\""
-            is Boolean -> value.toString()
-            is Number -> value.toString()
-            is Enum\<*> -> value.name
-            is Map\<*, *> -> value.entries.joinToString(", ", "{", "}") { (k, v) ->
-                "${'$'}k: ${'$'}{serializeValue(v)}"
-            }
-            is List\<*> -> "[" + value.joinToString(", ") { serializeValue(it) } + "]"
-            else -> value.toString()
-        }
-    }
+    internal fun buildNodes(): List\<GraphDslNode> = fields.toList()
 }
 """
 )

@@ -21,6 +21,7 @@
                   <project path="$PROJECT_DIR$/schema" />
                   <project path="$PROJECT_DIR$/shared" />
                   <project path="$PROJECT_DIR$/utils" />
+                  <project path="$PROJECT_DIR$/wire" />
                 </projects>
               </build>
               <build path="$PROJECT_DIR$/gradle-plugins" name="gradle-plugins">
@@ -57,6 +58,7 @@
             <option value="$PROJECT_DIR$/schema" />
             <option value="$PROJECT_DIR$/shared" />
             <option value="$PROJECT_DIR$/utils" />
+            <option value="$PROJECT_DIR$/wire" />
           </set>
         </option>
       </GradleProjectSettings>

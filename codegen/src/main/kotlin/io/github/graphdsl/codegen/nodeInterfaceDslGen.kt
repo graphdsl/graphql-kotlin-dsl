@@ -150,16 +150,16 @@ package <mdl.pkg>
  * DSL builder for selecting fields from the `<mdl.interfaceName>` GraphQL interface.
  */
 class <mdl.interfaceName>DslBuilder internal constructor() {
-    private val fields = mutableListOf\<String>()
+    private val fields = mutableListOf\<GraphDslNode>()
 
-    private fun addField(name: String) {
-        fields.add(name)
+    private fun addField(node: GraphDslNode) {
+        fields.add(node)
     }
 
 <mdl.commonFields: { f |
     val <f.escapedName>: Unit
         get() {
-            addField("<f.fieldName>")
+            addField(GraphDslNode("<f.fieldName>"))
         \}
 }; separator="\n">
 
@@ -167,11 +167,11 @@ class <mdl.interfaceName>DslBuilder internal constructor() {
     fun <t.fragmentMethodName>(block: <t.builderClassName>.() -> Unit) {
         val nestedBuilder = <t.builderClassName>()
         nestedBuilder.block()
-        addField("... on <t.typeName> { ${'$'}{nestedBuilder.build()\} \}")
+        addField(GraphDslNode("", children = nestedBuilder.buildNodes(), fragmentOn = "<t.typeName>"))
     \}
 }; separator="\n">
 
-    internal fun build(): String = fields.joinToString(" ")
+    internal fun buildNodes(): List\<GraphDslNode> = fields.toList()
 }
 """
 )

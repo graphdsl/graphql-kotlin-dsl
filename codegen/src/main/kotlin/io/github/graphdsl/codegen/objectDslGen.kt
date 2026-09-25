@@ -70,7 +70,7 @@ private class ObjectComplexFieldModel(
 
     val hasArgs: Boolean = fieldDef.args.isNotEmpty()
     val parameterSignature: String = buildParameterSignature(parameters, includeAlias = false)
-    val parameterSerializers: String = buildParameterSerializers(parameters)
+    val parameterPairs: String = buildParameterPairs(parameters)
 }
 
 // =============================================================================
@@ -123,53 +123,32 @@ package <mdl.pkg>
  * DSL builder for selecting fields from the `<mdl.typeName>` GraphQL type.
  */
 open class <mdl.className> internal constructor() {
-    protected val fields = mutableListOf\<String>()
+    protected val fields = mutableListOf\<GraphDslNode>()
 
-    protected fun addField(name: String) {
-        fields.add(name)
+    protected fun addField(node: GraphDslNode) {
+        fields.add(node)
     }
 
 <mdl.scalarFields: { f |
     val <f.escapedName>: Unit
         get() {
-            addField("<f.fieldName>")
+            addField(GraphDslNode("<f.fieldName>"))
         \}
 }; separator="\n">
 
 <mdl.complexFields: { f |
     fun <f.escapedName>(<f.parameterSignature><if(f.needsSelection)><if(f.hasArgs)>, <endif>block: <f.selectionBuilderType>.() -> Unit<endif>) {
-<if(f.hasArgs)>
-        val args = listOf(<f.parameterSerializers>).joinToString(", ")
-        val fieldStr = "<f.fieldName>(${'$'}args)"
-<else>
-        val fieldStr = "<f.fieldName>"
-<endif>
 <if(f.needsSelection)>
         val nestedBuilder = <f.selectionBuilderType>()
         nestedBuilder.block()
-        addField("${'$'}fieldStr { ${'$'}{nestedBuilder.build()\} \}")
+        addField(GraphDslNode("<f.fieldName>", null, listOf(<f.parameterPairs>), nestedBuilder.buildNodes()))
 <else>
-        addField(fieldStr)
+        addField(GraphDslNode("<f.fieldName>", null, listOf(<f.parameterPairs>)))
 <endif>
     \}
 }; separator="\n">
 
-    internal open fun build(): String = fields.joinToString(" ")
-
-    private fun serializeValue(value: Any?): String {
-        return when (value) {
-            null -> "null"
-            is String -> "\\"" + value.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + "\\""
-            is Boolean -> value.toString()
-            is Number -> value.toString()
-            is Enum\<*> -> value.name
-            is Map\<*, *> -> value.entries.joinToString(", ", "{", "}") { (k, v) ->
-                "${'$'}k: ${'$'}{serializeValue(v)}"
-            }
-            is List\<*> -> "[" + value.joinToString(", ") { serializeValue(it) } + "]"
-            else -> value.toString()
-        }
-    }
+    internal open fun buildNodes(): List\<GraphDslNode> = fields.toList()
 }
 """
 )

@@ -78,7 +78,10 @@ fun buildParameterSignature(parameters: List<FieldParameterModel>, includeAlias:
 }
 
 /**
- * Builds the argument serialization expression for StringTemplate.
+ * Builds the argument name/value pair expression for StringTemplate.
+ *
+ * Produces `"id" to id, "limit" to limit` — used to construct [GraphDslNode] args,
+ * which keep raw values so they can be serialized at render time or wire-encoded.
  */
-fun buildParameterSerializers(parameters: List<FieldParameterModel>): String =
-    parameters.joinToString(", ") { "\"${it.argName}: \" + serializeValue(${it.escapedName})" }
+fun buildParameterPairs(parameters: List<FieldParameterModel>): String =
+    parameters.joinToString(", ") { "\"${it.argName}\" to ${it.escapedName}" }

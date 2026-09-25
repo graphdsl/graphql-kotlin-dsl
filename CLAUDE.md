@@ -13,7 +13,7 @@ This is a **Gradle composite build** with three separate builds. This is the mos
 | Build root | Contains | Run tasks with |
 |---|---|---|
 | `/` (root) | Orchestration only — no library code | `./gradlew <task>` |
-| `included-builds/core` | Library modules: `schema`, `utils`, `mapper`, `shared`, `codegen`, `cli` | `./gradlew --project-dir included-builds/core :<module>:<task>` |
+| `included-builds/core` | Library modules: `schema`, `utils`, `mapper`, `shared`, `codegen`, `cli`, `wire` | `./gradlew --project-dir included-builds/core :<module>:<task>` |
 | `gradle-plugins` | Gradle plugin: `graphdsl-plugin`, `common` | `./gradlew --project-dir gradle-plugins :<module>:<task>` |
 
 The root `build.gradle.kts` just applies `buildroot.orchestration` and lists `participatingIncludedBuilds = ["core", "gradle-plugins"]`. Root-level `build`, `test`, `check`, `clean`, and `publishToMavenCentral` tasks fan out across all participating builds.
@@ -62,6 +62,10 @@ Key details:
 - `GraphDslSchema` (in `schema` module) is the central internal IR. Everything in `codegen` operates on it.
 - `codegen` uses ANTLR StringTemplate 4 (ST4) for all source generation — templates are inline Kotlin strings, not `.stg` files.
 - `GraphDslPlugin` runs codegen via `GraphDslPluginCommon.getClassPathElements()` — the plugin executes its own classpath so all codegen deps are bundled inside the plugin JAR.
+- Generated builders construct a `GraphDslNode` selection tree (see generated `GraphDslRuntime.kt`); `query {}` renders it to a string, `compiledQuery {}` / `compiledMutation {}` encode it to the compact wire format.
+- The `wire` module implements the wire format (spec: `WIRE_FORMAT.md` at repo root): `SchemaTables` (canonical ordinals + fingerprint, single source of truth for both sides), `GraphDslTranslator` (backend payload → GraphQL string). It is the ONLY published core artifact (`io.github.graphdsl:wire`) and must stay free of dependencies on unpublished sibling modules.
+- Client-side wire support is generated source (`GraphDslWire.kt`, emitted by `graphDslWireGen`) so consumer projects stay dependency-free; it must stay byte-compatible with the `wire` module's decoder per WIRE_FORMAT.md.
+- ST4 template gotcha: templates are wrapped in `<<...>>` heredocs, so a literal `>>` (nested generics) must be escaped as `\>>`.
 - The plugin only auto-wires generated sources into `kotlin.jvm` source sets. Android (`kotlin.android`) requires manual wiring.
 - All GraphQL `ID` scalars map to `String` in generated code.
 

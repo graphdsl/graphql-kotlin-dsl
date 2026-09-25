@@ -11,6 +11,7 @@ import io.github.graphdsl.codegen.ZipUtil.zipAndWriteDirectories
 import io.github.graphdsl.mapper.GJSchemaRaw
 import io.github.graphdsl.codegen.GraphDSLBaseTypeMapper
 import io.github.graphdsl.utils.readTypesFromFiles
+import io.github.graphdsl.wire.SchemaTables
 import java.io.File
 
 /**
@@ -60,7 +61,10 @@ class KotlinDslGenerator : CliktCommand() {
         val dslBuilder = DslFilesBuilder(
             pkg = pkgForGeneratedClasses,
             outputDir = generatedDir,
-            baseTypeMapper = baseTypeMapper
+            baseTypeMapper = baseTypeMapper,
+            // Same derivation the backend GraphDslTranslator uses — guarantees
+            // client and server agree on ordinals and fingerprint.
+            wireTables = SchemaTables.fromRegistry(typeDefRegistry)
         )
 
         dslBuilder.generate(schema)

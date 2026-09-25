@@ -14,6 +14,8 @@ graphDsl {
 
 dependencies {
     testImplementation(libs.kotlin.test)
+    // Backend-side translator, substituted from source (:wire) in this composite
+    testImplementation("io.github.graphdsl:wire")
     testRuntimeOnly(libs.junit.launcher)
 }
 

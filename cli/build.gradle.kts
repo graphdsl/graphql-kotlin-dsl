@@ -10,4 +10,5 @@ dependencies {
     implementation(project(":utils"))
     implementation(project(":codegen"))
     implementation(project(":schema"))
+    implementation(project(":wire"))
 }

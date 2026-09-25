@@ -33,10 +33,11 @@ import io.github.graphdsl.schema.GraphDslSchema
 fun mutationDslGen(
     pkg: String,
     mutationDef: GraphDslSchema.Object,
-    baseTypeMapper: BaseTypeMapper
+    baseTypeMapper: BaseTypeMapper,
+    withCompiled: Boolean = false
 ): STContents = STContents(
     MUTATION_DSL_TEMPLATE,
-    MutationDslModelImpl(pkg, mutationDef, baseTypeMapper)
+    MutationDslModelImpl(pkg, mutationDef, baseTypeMapper, withCompiled)
 )
 
 // =============================================================================
@@ -47,6 +48,9 @@ private interface MutationDslModel {
     val pkg: String
     val scalarFields: List<ScalarMutationFieldModel>
     val complexFields: List<ComplexMutationFieldModel>
+
+    /** Whether to emit the `compiledMutation { }` wire-format entry point. */
+    val withCompiled: Boolean
 }
 
 // =============================================================================
@@ -72,7 +76,7 @@ private class ScalarMutationFieldModel(
 
     val hasArgs: Boolean = fieldDef.args.isNotEmpty()
     val parameterSignature: String = buildParameterSignature(parameters, includeAlias = true)
-    val parameterSerializers: String = buildParameterSerializers(parameters)
+    val parameterPairs: String = buildParameterPairs(parameters)
 }
 
 /**
@@ -113,10 +117,7 @@ private class ComplexMutationFieldModel(
         buildParameterSignature(parameters, includeAlias = true)
     }
 
-    val parameterSerializers: String = buildParameterSerializers(parameters)
-
-    // Only serialize args inline if NOT using input builder pattern
-    val serializeArgsInline: Boolean = hasArgs && !hasInputArgs
+    val parameterPairs: String = buildParameterPairs(parameters)
 }
 
 // =============================================================================
@@ -126,7 +127,8 @@ private class ComplexMutationFieldModel(
 private class MutationDslModelImpl(
     override val pkg: String,
     mutationDef: GraphDslSchema.Object,
-    baseTypeMapper: BaseTypeMapper
+    baseTypeMapper: BaseTypeMapper,
+    override val withCompiled: Boolean
 ) : MutationDslModel {
 
     override val scalarFields: List<ScalarMutationFieldModel>
@@ -174,68 +176,56 @@ fun mutation(name: String? = null, block: MutationDslBuilder.() -> Unit): String
     val operationName = name?.let { " ${'$'}it" } ?: ""
     return "mutation${'$'}operationName { ${'$'}{builder.build()} }"
 }
+<if(mdl.withCompiled)>
+/**
+ * Creates a GraphQL mutation in the compact GraphDSL wire format.
+ *
+ * Same DSL as [mutation], but returns a [CompiledOperation] whose payload
+ * ([CompiledOperation.asBytes] / [CompiledOperation.asBase64]) a backend
+ * `GraphDslTranslator` can translate back into the full mutation string.
+ *
+ * @param name Optional operation name for the mutation
+ * @param block DSL block to define mutation fields
+ * @return The compiled operation
+ */
+fun compiledMutation(name: String? = null, block: MutationDslBuilder.() -> Unit): CompiledOperation {
+    val builder = MutationDslBuilder()
+    builder.block()
+    return CompiledOperation(true, name, builder.buildNodes())
+}
+<endif>
 
 /**
  * DSL builder for constructing GraphQL mutations.
  */
 class MutationDslBuilder internal constructor() {
-    private val fields = mutableListOf\<String>()
+    private val fields = mutableListOf\<GraphDslNode>()
 
-    private fun addField(name: String) {
-        fields.add(name)
+    private fun addField(node: GraphDslNode) {
+        fields.add(node)
     }
 
 <mdl.scalarFields: { f |
     fun <f.escapedName>(<f.parameterSignature>) {
-        val aliasPrefix = if (alias != null) alias + ": " else ""
-<if(f.hasArgs)>
-        val args = listOf(<f.parameterSerializers>).joinToString(", ")
-        addField(aliasPrefix + "<f.fieldName>(${'$'}args)")
-<else>
-        addField(aliasPrefix + "<f.fieldName>")
-<endif>
+        addField(GraphDslNode("<f.fieldName>", alias, listOf(<f.parameterPairs>)))
     \}
 }; separator="\n">
 
 <mdl.complexFields: { f |
     fun <f.escapedName>(<f.parameterSignature>, block: <f.selectionBuilderType>.() -> Unit) {
-        val aliasPrefix = if (alias != null) alias + ": " else ""
         val nestedBuilder = <f.selectionBuilderType>()
         nestedBuilder.block()
 <if(f.hasInputArgs)>
-        val argsMap = nestedBuilder.buildArgs()
-        val argsStr = serializeArgsMap(argsMap)
-        val argsSection = if (argsStr.isNotEmpty()) "(${'$'}argsStr)" else ""
-        addField(aliasPrefix + "<f.fieldName>" + argsSection + " { " + nestedBuilder.build() + " \}")
-<elseif(f.serializeArgsInline)>
-        val args = listOf(<f.parameterSerializers>).joinToString(", ")
-        addField(aliasPrefix + "<f.fieldName>(${'$'}args) { " + nestedBuilder.build() + " \}")
+        addField(GraphDslNode("<f.fieldName>", alias, nestedBuilder.buildArgs().toList(), nestedBuilder.buildNodes()))
 <else>
-        addField(aliasPrefix + "<f.fieldName> { " + nestedBuilder.build() + " \}")
+        addField(GraphDslNode("<f.fieldName>", alias, listOf(<f.parameterPairs>), nestedBuilder.buildNodes()))
 <endif>
     \}
 }; separator="\n">
 
-    internal fun build(): String = fields.joinToString(" ")
+    internal fun build(): String = renderGraphDslNodes(fields)
 
-    private fun serializeArgsMap(args: Map\<String, Any?>): String {
-        return args.entries.joinToString(", ") { (k, v) -> "${'$'}k: ${'$'}{serializeValue(v)}" }
-    }
-
-    private fun serializeValue(value: Any?): String {
-        return when (value) {
-            null -> "null"
-            is String -> "\\"" + value.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + "\\""
-            is Boolean -> value.toString()
-            is Number -> value.toString()
-            is Enum\<*> -> value.name
-            is Map\<*, *> -> value.entries.joinToString(", ", "{", "}") { (k, v) ->
-                "${'$'}k: ${'$'}{serializeValue(v)}"
-            }
-            is List\<*> -> "[" + value.joinToString(", ") { serializeValue(it) } + "]"
-            else -> value.toString()
-        }
-    }
+    internal fun buildNodes(): List\<GraphDslNode> = fields.toList()
 }
 """
 )
